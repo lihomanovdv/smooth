@@ -104,8 +104,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let id = *id;
             vec![
                 i(g::FOLDER, tr("Open"), Act::Toggle(What::Group(id))),
-                i(g::ADD, tr("Add shortcuts"), Act::Open(What::GroupPick(id))),
-                i(g::EDIT, tr("Rename"), Act::GroupRename(id)),
+                i(g::ADD, tr("Add shortcuts"), Act::Open(What::GroupPick(smooth_core::config::GroupSet::Bar, id))),
+                i(g::EDIT, tr("Rename"), Act::GroupRename(smooth_core::config::GroupSet::Bar, id)),
                 None,
                 bad(g::DELETE, tr("Delete group"), Act::Set(std::rc::Rc::new(move |c| c.bar.remove_group(id)))),
             ]

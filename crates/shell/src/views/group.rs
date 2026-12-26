@@ -2,7 +2,7 @@
 use super::bar::fit;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::GroupItem;
+use smooth_core::config::{GroupItem, GroupSet};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -15,8 +15,8 @@ const TILE_H: f32 = 88.0;
 const PICK_ROW: f32 = 44.0;
 
 /// The name a group goes by, even before it is given one.
-pub fn name(st: &State, id: u16) -> String {
-    st.cfg.bar.group(id).map_or_else(|| tr("Group").to_string(), |g| if g.name.is_empty() { tr("Group").to_string() } else { g.name.clone() })
+pub fn name(st: &State, set: GroupSet, id: u16) -> String {
+    st.cfg.find_group(set, id).map_or_else(|| tr("Group").to_string(), |g| if g.name.is_empty() { tr("Group").to_string() } else { g.name.clone() })
 }
 
 /// Whether a target is an address rather than an app or a path.
@@ -25,7 +25,7 @@ fn is_url(t: &str) -> bool {
 }
 
 /// What a click on a shortcut does: a known app is opened or switched to, anything else opened directly.
-fn launch(st: &State, target: &str) -> Act {
+pub fn launch(st: &State, target: &str) -> Act {
     if st.app(target).is_some() {
         Act::App(target.into())
     } else {
@@ -67,12 +67,12 @@ pub fn draw(ui: &mut Ui, id: u16) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(26.0);
     ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::EDIT, tr("Edit group"), Act::Open(What::Settings(Page::Groups)));
-    ui.text(&name(st, id), head, 15.0, 600, c.text);
+    ui.text(&name(st, GroupSet::Bar, id), head, 15.0, 600, c.text);
     a.cut_top(8.0);
     let Some(g) = st.cfg.bar.group(id) else { return };
     if g.items.is_empty() {
         let b = a.cut_bottom(36.0);
-        ui.button(b, Some(g::ADD), tr("Add shortcuts"), Kind::Normal, Act::Open(What::GroupPick(id)));
+        ui.button(b, Some(g::ADD), tr("Add shortcuts"), Kind::Normal, Act::Open(What::GroupPick(GroupSet::Bar, id)));
         a.cut_bottom(10.0);
         ui.empty(a, g::FOLDER, tr("No shortcuts yet"), tr("Apps, files and addresses, together"));
         return;
@@ -118,12 +118,12 @@ pub fn pick_size(st: &State, ctx: Ctx) -> (f32, f32) {
     (460.0f32.min(ctx.w - 24.0), (PAD + 26.0 + 10.0 + 38.0 + 10.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 90.0))
 }
 
-pub fn pick(ui: &mut Ui, id: u16) {
+pub fn pick(ui: &mut Ui, set: GroupSet, id: u16) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(26.0);
     ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(&format!("{} {}", tr("Add to"), name(st, id)), head, 15.0, 600, c.text);
+    ui.text(&format!("{} {}", tr("Add to"), name(st, set, id)), head, 15.0, 600, c.text);
     a.cut_top(10.0);
     ui.field(a.cut_top(38.0), Field::GroupSearch, tr("Search apps"), Some(g::SEARCH), 13.5);
     a.cut_top(10.0);
@@ -138,10 +138,10 @@ pub fn pick(ui: &mut Ui, id: u16) {
     ui.out.body = Some((a, list.max(PICK_ROW)));
 }
 
-pub fn pick_body(ui: &mut Ui, id: u16) {
+pub fn pick_body(ui: &mut Ui, set: GroupSet, id: u16) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    let added = st.cfg.bar.group(id).map_or(&[][..], |g| &g.items);
+    let added = st.cfg.find_group(set, id).map_or(&[][..], |g| &g.items);
     for app in pick_apps(st) {
         let r = a.cut_top(PICK_ROW).inset(0.0, 2.0);
         let have = added.iter().any(|i| i.target == app.id);
@@ -155,7 +155,7 @@ pub fn pick_body(ui: &mut Ui, id: u16) {
         ui.text(&app.name, q, 13.0, 400, c.text);
         let target = app.id.clone();
         let act = Act::Set(Rc::new(move |cfg| {
-            if let Some(g) = cfg.bar.group_mut(id) {
+            if let Some(g) = cfg.find_group_mut(set, id) {
                 if !g.items.iter().any(|i| i.target == target) {
                     g.items.push(GroupItem { target: target.clone(), label: String::new() });
                 }

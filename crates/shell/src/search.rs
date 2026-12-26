@@ -182,7 +182,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, russian: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -242,8 +242,10 @@ mod tests {
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        let missing_pl: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
+        let missing_ru: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known_ru(t)).collect();
+        assert!(missing_pl.is_empty(), "pl: {missing_pl:?}");
+        assert!(missing_ru.is_empty(), "ru: {missing_ru:?}");
     }
     #[test]
     fn the_web_is_always_an_option() {

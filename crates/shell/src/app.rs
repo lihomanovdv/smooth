@@ -1071,10 +1071,13 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_lang(match cfg.general.language {
+            Lang::Auto if sys.russian => smooth_core::i18n::Lang::Ru,
+            Lang::Auto if sys.polish => smooth_core::i18n::Lang::Pl,
+            Lang::Auto => smooth_core::i18n::Lang::En,
+            Lang::En => smooth_core::i18n::Lang::En,
+            Lang::Pl => smooth_core::i18n::Lang::Pl,
+            Lang::Ru => smooth_core::i18n::Lang::Ru,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1474,7 +1477,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Group(id) | What::GroupPick(id) => Island::Group(*id),
+            What::Group(id) | What::GroupPick(_, id) => Island::Group(*id),
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -1571,7 +1574,7 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::GroupPick(_) => {
+            What::GroupPick(..) => {
                 self.st.drafts.insert(Field::GroupSearch, TextBox::default());
                 self.st.drafts.insert(Field::GroupTarget, TextBox::default());
                 self.set_field(Some(Field::GroupSearch));
@@ -1998,7 +2001,8 @@ impl App {
         }
         // A folder whose group was just deleted has nothing left to show.
         let gone = self.shown.panel.as_ref().is_some_and(|p| match &p.what {
-            What::Group(id) | What::GroupPick(id) => self.st.cfg.bar.group(*id).is_none(),
+            What::Group(id) => self.st.cfg.bar.group(*id).is_none(),
+            What::GroupPick(set, id) => self.st.cfg.find_group(*set, *id).is_none(),
             _ => false,
         });
         if gone {

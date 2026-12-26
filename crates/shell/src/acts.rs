@@ -5,7 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
-use smooth_core::config::GroupItem;
+use smooth_core::config::{GroupItem, GroupSet};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -81,22 +81,26 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
-            Act::GroupNew => {
-                if self.st.cfg.bar.groups.len() < smooth_core::config::Bar::GROUPS_MAX {
-                    let name = format!("{} {}", tr("Group"), self.st.cfg.bar.groups.len() + 1);
-                    let id = self.st.cfg.bar.next_group_id();
+            Act::GroupNew(set) => {
+                if self.st.cfg.group_list(set).len() < smooth_core::config::Bar::GROUPS_MAX {
+                    let name = format!("{} {}", tr("Group"), self.st.cfg.group_list(set).len() + 1);
+                    let id = self.st.cfg.free_group_id(set);
                     self.set(|c| {
-                        c.bar.add_group(name);
+                        c.new_group(set, name);
                     });
-                    self.start_rename(id);
+                    self.start_rename(set, id);
                 }
             }
-            Act::GroupRename(id) => {
-                // The name is edited on the groups page; from the bar menu, go there first.
-                if !matches!(self.panel(), Some(What::Settings(Page::Groups))) {
-                    self.open(What::Settings(Page::Groups), Some(at.monitor), None);
+            Act::GroupRename(set, id) => {
+                // The name is edited on the groups page; from elsewhere, go there first.
+                let page = match set {
+                    GroupSet::Bar => Page::Groups,
+                    GroupSet::Start => Page::Search,
+                };
+                if !matches!(self.panel(), Some(What::Settings(p)) if *p == page) {
+                    self.open(What::Settings(page), Some(at.monitor), None);
                 }
-                self.start_rename(id);
+                self.start_rename(set, id);
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -472,11 +476,11 @@ impl App {
         });
     }
     /// Open the name of a group for editing.
-    fn start_rename(&mut self, id: u16) {
+    fn start_rename(&mut self, set: GroupSet, id: u16) {
         // Commit whatever was being written first, so switching groups does not lose a name.
         self.set_field(None);
-        self.st.rename_group = Some(id);
-        let name = self.st.cfg.bar.group(id).map(|g| g.name.clone()).unwrap_or_default();
+        self.st.rename_group = Some((set, id));
+        let name = self.st.cfg.find_group(set, id).map(|g| g.name.clone()).unwrap_or_default();
         self.st.drafts.insert(Field::GroupName, TextBox::new(&name));
         self.set_field(Some(Field::GroupName));
         self.dirty |= topic::VIEW | topic::EDIT;
@@ -621,9 +625,9 @@ impl App {
                 if target.is_empty() {
                     return;
                 }
-                if let Some(What::GroupPick(id)) = self.panel().cloned() {
+                if let Some(What::GroupPick(set, id)) = self.panel().cloned() {
                     self.set(|c| {
-                        if let Some(g) = c.bar.group_mut(id) {
+                        if let Some(g) = c.find_group_mut(set, id) {
                             if !g.items.iter().any(|i| i.target == target) {
                                 g.items.push(GroupItem { target: target.clone(), label: String::new() });
                             }
@@ -648,9 +652,9 @@ impl App {
                 self.set(|c| c.feeds.github = name)
             }
             Field::GroupName => {
-                if let Some(id) = self.st.rename_group.take() {
+                if let Some((set, id)) = self.st.rename_group.take() {
                     self.set(|c| {
-                        if let Some(g) = c.bar.group_mut(id) {
+                        if let Some(g) = c.find_group_mut(set, id) {
                             g.name = t;
                         }
                     });

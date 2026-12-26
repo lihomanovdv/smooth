@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, GroupSet, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -38,8 +38,8 @@ pub enum What {
     Widget(Island),
     /// The container of shortcuts a group island opens into.
     Group(u16),
-    /// Choosing a shortcut to add to a group.
-    GroupPick(u16),
+    /// Choosing a shortcut to add to a group of the given set.
+    GroupPick(GroupSet, u16),
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -166,10 +166,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
-    /// Make a new shortcut group and start naming it.
-    GroupNew,
-    /// Start renaming a group.
-    GroupRename(u16),
+    /// Make a new shortcut group in the given set and start naming it.
+    GroupNew(GroupSet),
+    /// Start renaming a group of the given set.
+    GroupRename(GroupSet, u16),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -425,7 +425,7 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     /// The group whose name is being edited, while `field` is `Field::GroupName`.
-    pub rename_group: Option<u16>,
+    pub rename_group: Option<(GroupSet, u16)>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -670,7 +670,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, russian: false, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -693,7 +693,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, russian: false, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

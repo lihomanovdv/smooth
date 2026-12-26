@@ -55,7 +55,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -179,6 +179,48 @@ pub struct GroupItem {
     pub target: String,
     /// A name of one's own; empty shows the app's or file's name.
     pub label: String,
+}
+
+impl Config {
+    pub fn group_list(&self, s: GroupSet) -> &Vec<Group> {
+        match s {
+            GroupSet::Bar => &self.bar.groups,
+            GroupSet::Start => &self.search.groups,
+        }
+    }
+    pub fn group_list_mut(&mut self, s: GroupSet) -> &mut Vec<Group> {
+        match s {
+            GroupSet::Bar => &mut self.bar.groups,
+            GroupSet::Start => &mut self.search.groups,
+        }
+    }
+    pub fn find_group(&self, s: GroupSet, id: u16) -> Option<&Group> {
+        self.group_list(s).iter().find(|g| g.id == id)
+    }
+    pub fn find_group_mut(&mut self, s: GroupSet, id: u16) -> Option<&mut Group> {
+        self.group_list_mut(s).iter_mut().find(|g| g.id == id)
+    }
+    pub fn free_group_id(&self, s: GroupSet) -> u16 {
+        let list = self.group_list(s);
+        (0..).find(|id| !list.iter().any(|g| g.id == *id)).unwrap_or(0)
+    }
+    /// Add a group to the set; on the bar it also takes a place in the order. Returns its id.
+    pub fn new_group(&mut self, s: GroupSet, name: String) -> u16 {
+        match s {
+            GroupSet::Bar => self.bar.add_group(name),
+            GroupSet::Start => {
+                let id = self.free_group_id(s);
+                self.search.groups.push(Group { id, name, items: vec![] });
+                id
+            }
+        }
+    }
+    pub fn delete_group(&mut self, s: GroupSet, id: u16) {
+        match s {
+            GroupSet::Bar => self.bar.remove_group(id),
+            GroupSet::Start => self.search.groups.retain(|g| g.id != id),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -339,6 +381,24 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// The All apps section is present but folded down to its heading.
+    pub all_apps_collapsed: bool,
+    /// Folders of shortcuts shown in Start, separate from the bar's groups.
+    pub groups: Vec<Group>,
+    /// How many group cells sit side by side in Start.
+    pub group_columns: u32,
+}
+
+impl SearchCfg {
+    /// The most group columns worth offering in Start.
+    pub const GROUP_COLUMNS_MAX: u32 = 4;
+}
+
+/// Which set of shortcut groups is meant: the bar's islands or the Start menu's grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupSet {
+    Bar,
+    Start,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -456,7 +516,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, all_apps_collapsed: false, groups: vec![], group_columns: 2 }
     }
 }
 impl Default for Alerts {
@@ -532,6 +592,14 @@ impl Config {
         for g in &mut self.bar.groups {
             g.items.retain(|i| !i.target.trim().is_empty());
         }
+        // Start groups: the same care, and a sane number of columns.
+        let mut sids = std::collections::HashSet::new();
+        self.search.groups.retain(|g| sids.insert(g.id));
+        self.search.groups.truncate(Bar::GROUPS_MAX);
+        for g in &mut self.search.groups {
+            g.items.retain(|i| !i.target.trim().is_empty());
+        }
+        self.search.group_columns = self.search.group_columns.clamp(1, SearchCfg::GROUP_COLUMNS_MAX);
         let live: std::collections::HashSet<u16> = self.bar.groups.iter().map(|g| g.id).collect();
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
@@ -680,5 +748,20 @@ mod tests {
         let mut c = Config::default();
         c.bar.group_delay_ms = 250;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.group_delay_ms, 250);
+    }
+    #[test]
+    fn start_groups_are_separate_and_columns_clamp() {
+        let mut c = Config::default();
+        assert_eq!(c.search.group_columns, 2);
+        let id = c.new_group(GroupSet::Start, "Work".into());
+        c.find_group_mut(GroupSet::Start, id).unwrap().items.push(GroupItem { target: "x".into(), label: String::new() });
+        c.search.group_columns = 99;
+        c.repair();
+        assert_eq!(c.search.group_columns, SearchCfg::GROUP_COLUMNS_MAX);
+        // A Start group never becomes a bar island.
+        assert!(c.bar.order.iter().all(|i| i.group().is_none()));
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        assert_eq!(saved.search.groups.len(), 1);
     }
 }

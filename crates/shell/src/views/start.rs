@@ -1,8 +1,11 @@
 //! Start and search are one panel: typing turns the first into the second.
+use super::bar::fit;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::{Group, GroupItem};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -32,6 +35,52 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
+// The Start groups grid.
+const G_GAP: f32 = 10.0;
+const CELL_PAD: f32 = 12.0;
+const G_TITLE: f32 = 24.0;
+const GTILE_W: f32 = 84.0;
+const GTILE_H: f32 = 86.0;
+
+fn cell_cols(cell_w: f32) -> usize {
+    (((cell_w - 2.0 * CELL_PAD) / GTILE_W).floor() as usize).max(1)
+}
+fn cell_height(g: &Group, cell_w: f32) -> f32 {
+    if g.items.is_empty() {
+        return CELL_PAD * 2.0 + G_TITLE + 22.0;
+    }
+    let rows = g.items.len().div_ceil(cell_cols(cell_w)).max(1) as f32;
+    CELL_PAD * 2.0 + G_TITLE + 4.0 + rows * GTILE_H
+}
+/// The height of the Start groups grid, heading included; 0 when there are none.
+fn groups_height(st: &State, width: f32) -> f32 {
+    let groups = &st.cfg.search.groups;
+    if groups.is_empty() {
+        return 0.0;
+    }
+    let cols = st.cfg.search.group_columns as usize;
+    let cell_w = (width - (cols - 1) as f32 * G_GAP) / cols as f32;
+    let mut h = 30.0;
+    for row in groups.chunks(cols) {
+        h += row.iter().map(|g| cell_height(g, cell_w)).fold(0.0, f32::max) + G_GAP;
+    }
+    h
+}
+/// The height of the All apps section: nothing, just its heading, or the whole list.
+fn apps_height(st: &State, full: bool) -> f32 {
+    if listed(st).is_empty() {
+        return 0.0;
+    }
+    if st.cfg.search.all_apps_collapsed {
+        return 34.0;
+    }
+    if full {
+        34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE
+    } else {
+        34.0 + 2.4 * TILE
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
@@ -41,9 +90,8 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
-    // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    // Pins, the groups grid, recent files and the beginning of all apps, so that it is clear there is more below.
+    let list = 30.0 + pins * TILE + groups_height(st, 640.0 - 2.0 * PAD) + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps_height(st, false);
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
@@ -58,10 +106,8 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    let list =
+        30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + groups_height(st, a.w) + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + apps_height(st, true);
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -112,6 +158,21 @@ pub fn body(ui: &mut Ui) {
             tile(ui, r, id);
         }
     }
+    // Custom groups, laid out in a grid of the chosen number of columns.
+    let groups = &st.cfg.search.groups;
+    if !groups.is_empty() {
+        ui.text(tr("Groups"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+        let cols = st.cfg.search.group_columns as usize;
+        let cell_w = (a.w - (cols - 1) as f32 * G_GAP) / cols as f32;
+        for row in groups.chunks(cols) {
+            let rh = row.iter().map(|g| cell_height(g, cell_w)).fold(0.0, f32::max);
+            let rr = a.cut_top(rh);
+            for (g, cr) in row.iter().zip(rr.columns(cols, G_GAP)) {
+                group_cell(ui, cr, g);
+            }
+            a.cut_top(G_GAP);
+        }
+    }
     if recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
         for row in st.recent[..recent(st)].chunks(2) {
@@ -125,15 +186,53 @@ pub fn body(ui: &mut Ui) {
             }
         }
     }
-    // The list takes a moment after the start.
+    // The list takes a moment after the start. Its heading folds it away.
     if !listed(st).is_empty() {
-        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+        let hr = a.cut_top(34.0);
+        let collapsed = st.cfg.search.all_apps_collapsed;
+        let mut q = hr.inset(6.0, 0.0);
+        ui.p.icon(if collapsed { g::RIGHT } else { g::DOWN }, q.cut_left(16.0), 12.0, c.dim);
+        q.cut_left(6.0);
+        ui.text(tr("All apps"), q, 13.0, 600, c.dim);
+        ui.spot(hr.inset(6.0, 0.0), tr("All apps"), 8.0, Act::Set(Rc::new(|c| c.search.all_apps_collapsed ^= true)));
+        if !collapsed {
+            for row in listed(st).chunks(COLS) {
+                for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+                    tile(ui, r, &app.id);
+                }
+            }
         }
     }
+}
+
+/// One group's card in the Start grid: its name and its shortcuts.
+fn group_cell(ui: &mut Ui, r: Rect, g: &Group) {
+    let c = ui.c;
+    ui.p.fill(r, 14.0, c.card);
+    let mut a = r.inset(CELL_PAD, CELL_PAD);
+    let name: &str = if g.name.is_empty() { tr("Group") } else { g.name.as_str() };
+    ui.text(name, a.cut_top(G_TITLE), 13.0, 600, c.text);
+    a.cut_top(4.0);
+    if g.items.is_empty() {
+        ui.text(tr("No shortcuts yet"), a, 12.0, 400, c.faint);
+        return;
+    }
+    let cols = cell_cols(r.w);
+    for row in g.items.chunks(cols) {
+        for (item, r) in row.iter().zip(a.cut_top(GTILE_H).columns(cols, 0.0)) {
+            start_tile(ui, r, item);
+        }
+    }
+}
+
+fn start_tile(ui: &mut Ui, r: Rect, item: &GroupItem) {
+    let q = r.inset(3.0, 2.0);
+    let name = super::group::label(ui.st, item);
+    let s = ui.spot(q, &name, 12.0, super::group::launch(ui.st, &item.target));
+    s.tip = Some(name.clone());
+    ui.picture(&super::group::icon(&item.target), rect(q.cx() - 17.0, q.y + 8.0, 34.0, 34.0));
+    let shown = fit(ui.p.shared(), &name, 11.5, 400, q.w - 8.0);
+    ui.center(&shown, rect(q.x + 4.0, q.bottom() - 24.0, q.w - 8.0, 18.0), 11.5, 400, ui.c.text);
 }
 
 fn results(ui: &mut Ui, mut a: Rect) {

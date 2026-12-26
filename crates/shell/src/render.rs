@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, GroupItem, Island};
+use smooth_core::config::{Agents, Config, GroupItem, GroupSet, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -35,14 +35,20 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        smooth_core::i18n::set_lang(if has("ru") {
+            smooth_core::i18n::Lang::Ru
+        } else if has("pl") {
+            smooth_core::i18n::Lang::Pl
+        } else {
+            smooth_core::i18n::Lang::En
+        });
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && *a != "ru" && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -207,7 +213,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let id = group_demo(st, name == "group-empty");
             if name == "group-pick" {
                 st.drafts.insert(Field::GroupSearch, TextBox::default());
-                What::GroupPick(id)
+                What::GroupPick(GroupSet::Bar, id)
             } else {
                 What::Group(id)
             }
@@ -227,6 +233,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-group" => {
             let id = group_demo(st, false);
             What::Menu(Menu::Group(id))
+        }
+        "start-groups" | "start-collapsed" => {
+            let work = st.cfg.new_group(GroupSet::Start, "Work".into());
+            if let Some(g) = st.cfg.find_group_mut(GroupSet::Start, work) {
+                for t in ["Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "MSEdge", "Notes", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", r"C:\Users\Ada\Documents", "https://github.com"] {
+                    g.items.push(GroupItem { target: t.into(), label: String::new() });
+                }
+            }
+            let games = st.cfg.new_group(GroupSet::Start, "Games".into());
+            if let Some(g) = st.cfg.find_group_mut(GroupSet::Start, games) {
+                g.items.push(GroupItem { target: "Microsoft.Paint_8wekyb3d8bbwe!App".into(), label: String::new() });
+            }
+            if name == "start-collapsed" {
+                st.cfg.search.all_apps_collapsed = true;
+            }
+            What::Start
         }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
@@ -531,7 +553,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
-    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, accent: None });
+    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, russian: false, accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

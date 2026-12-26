@@ -186,21 +186,37 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
-/// The groups page: make, rename and fill the folders of shortcuts that sit on the bar.
-fn groups(l: &mut List) {
+/// The groups editor: make, rename and fill the folders of shortcuts, on the bar or in Start.
+fn groups(l: &mut List, set: GroupSet) {
     let st = l.ui.st;
-    let groups = st.cfg.bar.groups.clone();
-    l.section(tr("Shortcut groups"));
-    l.note(tr("Folders of apps, files and addresses. Each is an island on the bar: hover to peek inside, click to keep it open. Drag the islands to arrange them."));
-    l.pick(
-        tr("Hover delay"),
-        tr("How long to rest on a group before it opens"),
-        picks!(st.cfg.bar.group_delay_ms, bar.group_delay_ms; tr("Instant") => 0, "0.1 s" => 100, "0.25 s" => 250, "0.5 s" => 500, "1 s" => 1000),
-    );
+    let groups = st.cfg.group_list(set).clone();
+    match set {
+        GroupSet::Bar => {
+            l.section(tr("Shortcut groups"));
+            l.note(tr("Folders of apps, files and addresses. Each is an island on the bar: hover to peek inside, click to keep it open. Drag the islands to arrange them."));
+            l.pick(
+                tr("Hover delay"),
+                tr("How long to rest on a group before it opens"),
+                picks!(st.cfg.bar.group_delay_ms, bar.group_delay_ms; tr("Instant") => 0, "0.1 s" => 100, "0.25 s" => 250, "0.5 s" => 500, "1 s" => 1000),
+            );
+        }
+        GroupSet::Start => {
+            l.section(tr("Start menu groups"));
+            l.note(tr("Folders of shortcuts shown in Start, arranged in a grid."));
+            l.pick(tr("Columns"), tr("How many groups sit side by side"), picks!(st.cfg.search.group_columns, search.group_columns; "1" => 1, "2" => 2, "3" => 3, "4" => 4));
+        }
+    }
     if groups.len() < Bar::GROUPS_MAX {
-        l.button(tr("New group"), tr("A folder of shortcuts on the bar"), tr("Add"), Act::GroupNew);
+        let sub = match set {
+            GroupSet::Bar => tr("A folder of shortcuts on the bar"),
+            GroupSet::Start => tr("A folder of shortcuts in Start"),
+        };
+        l.button(tr("New group"), sub, tr("Add"), Act::GroupNew(set));
     } else {
-        l.note(tr("The bar holds up to 9 groups."));
+        l.note(match set {
+            GroupSet::Bar => tr("The bar holds up to 9 groups."),
+            GroupSet::Start => tr("Start holds up to 9 groups."),
+        });
     }
     for g in &groups {
         let id = g.id;
@@ -210,22 +226,43 @@ fn groups(l: &mut List) {
             l.ui.p.fill(r, ROW_RADIUS, c.card);
             let mut q = r.inset(ROW_PAD, 0.0);
             let del = q.cut_right(32.0);
-            l.ui.icon_button(del.center(30.0, 30.0), g::DELETE, tr("Delete group"), Act::Set(Rc::new(move |c| c.bar.remove_group(id))));
+            l.ui.icon_button(del.center(30.0, 30.0), g::DELETE, tr("Delete group"), Act::Set(Rc::new(move |c| c.delete_group(set, id))));
             q.cut_right(4.0);
             let ren = q.cut_right(32.0);
-            l.ui.icon_button(ren.center(30.0, 30.0), g::EDIT, tr("Rename"), Act::GroupRename(id));
+            l.ui.icon_button(ren.center(30.0, 30.0), g::EDIT, tr("Rename"), Act::GroupRename(set, id));
             q.cut_right(8.0);
+            // In Start the list order is the grid order, so the group itself can be moved.
+            if set == GroupSet::Start {
+                for (gl, dir, label) in [(g::UP, -1i64, tr("Move up")), (g::DOWN, 1i64, tr("Move down"))] {
+                    let b = q.cut_right(28.0);
+                    l.ui.icon_button(
+                        b.center(26.0, 26.0),
+                        gl,
+                        label,
+                        Act::Set(Rc::new(move |c| {
+                            let list = c.group_list_mut(GroupSet::Start);
+                            if let Some(at) = list.iter().position(|g| g.id == id) {
+                                let to = at as i64 + dir;
+                                if to >= 0 && (to as usize) < list.len() {
+                                    list.swap(at, to as usize);
+                                }
+                            }
+                        })),
+                    );
+                    q.cut_right(2.0);
+                }
+            }
             let add_w = (l.ui.p.measure(tr("Add shortcuts"), 13.0, 600) + 42.0).min(q.w * 0.55);
             let add = q.cut_right(add_w);
-            l.ui.button(add.center(add_w, 32.0), Some(g::ADD), tr("Add shortcuts"), Kind::Normal, Act::Open(What::GroupPick(id)));
+            l.ui.button(add.center(add_w, 32.0), Some(g::ADD), tr("Add shortcuts"), Kind::Normal, Act::Open(What::GroupPick(set, id)));
             q.cut_right(10.0);
-            if st.rename_group == Some(id) && st.field == Some(Field::GroupName) {
+            if st.rename_group == Some((set, id)) && st.field == Some(Field::GroupName) {
                 let w = q.w.min(230.0);
                 l.ui.field(rect(q.x, q.cy() - 17.0, w, 34.0), Field::GroupName, tr("Group name"), None, 13.0);
             } else {
                 let name: &str = if g.name.is_empty() { tr("Group") } else { g.name.as_str() };
                 l.ui.text(name, rect(q.x, q.y + 8.0, q.w, 20.0), 13.5, 600, c.text);
-                let n = plural(g.items.len() as u64, "shortcut", "shortcuts", ["skrót", "skróty", "skrótów"]);
+                let n = plural(g.items.len() as u64, "shortcut", "shortcuts", ["skrót", "skróty", "skrótów"], ["ярлык", "ярлыка", "ярлыков"]);
                 l.ui.text(&n, rect(q.x, q.y + 28.0, q.w, 18.0), 12.0, 400, c.faint);
             }
         }
@@ -241,7 +278,7 @@ fn groups(l: &mut List) {
                     g::CLOSE,
                     tr("Remove"),
                     Act::Set(Rc::new(move |c| {
-                        if let Some(g) = c.bar.group_mut(id) {
+                        if let Some(g) = c.find_group_mut(set, id) {
                             if idx < g.items.len() {
                                 g.items.remove(idx);
                             }
@@ -256,7 +293,7 @@ fn groups(l: &mut List) {
                         gl,
                         label,
                         Act::Set(Rc::new(move |c| {
-                            if let Some(g) = c.bar.group_mut(id) {
+                            if let Some(g) = c.find_group_mut(set, id) {
                                 let to = idx as i64 + dir;
                                 if idx < g.items.len() && to >= 0 && (to as usize) < g.items.len() {
                                     g.items.swap(idx, to as usize);
@@ -285,7 +322,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Русский" => Lang::Ru));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -367,7 +404,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
-        Page::Groups => groups(l),
+        Page::Groups => groups(l, GroupSet::Bar),
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
@@ -390,6 +427,10 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            if cfg.search.all_apps {
+                l.toggle(tr("Collapse All apps"), tr("Keep the heading, fold the list away"), cfg.search.all_apps_collapsed, |c| c.search.all_apps_collapsed ^= true);
+            }
+            groups(l, GroupSet::Start);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -452,7 +493,17 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub = format!(
+                        "{} {}",
+                        tr("Found:"),
+                        plural(
+                            n as u64,
+                            "account with limits",
+                            "accounts with limits",
+                            ["konto z limitami", "konta z limitami", "kont z limitami"],
+                            ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]
+                        )
+                    );
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -469,7 +520,13 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
+                    Some(n) => plural(
+                        *n as u64,
+                        "account with limits",
+                        "accounts with limits",
+                        ["konto z limitami", "konta z limitami", "kont z limitami"],
+                        ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"],
+                    ),
                     None => String::new(),
                 };
                 let gone = s.clone();
