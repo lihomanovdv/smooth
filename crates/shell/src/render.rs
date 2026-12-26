@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, GroupItem, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -203,6 +203,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "group" | "group-empty" | "group-pick" => {
+            let id = group_demo(st, name == "group-empty");
+            if name == "group-pick" {
+                st.drafts.insert(Field::GroupSearch, TextBox::default());
+                What::GroupPick(id)
+            } else {
+                What::Group(id)
+            }
+        }
+        "bar-groups" => {
+            group_demo(st, false);
+            let games = st.cfg.bar.add_group("Games".into());
+            if let Some(g) = st.cfg.bar.group_mut(games) {
+                g.items.push(GroupItem { target: "MSEdge".into(), label: String::new() });
+            }
+            return Some(vec![]);
+        }
+        "groups-full" => {
+            group_demo(st, false);
+            What::Settings(Page::Groups)
+        }
+        "menu-group" => {
+            let id = group_demo(st, false);
+            What::Menu(Menu::Group(id))
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -272,6 +297,28 @@ fn copy(st: &mut State) {
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }
+}
+
+/// A group with a few shortcuts, for looking at the folder and its picker.
+fn group_demo(st: &mut State, empty: bool) -> u16 {
+    let id = st.cfg.bar.add_group("Work".into());
+    if !empty {
+        let items = [
+            "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+            "MSEdge",
+            "Notes",
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            r"C:\Users\Ada\Documents",
+            "https://github.com",
+            "Microsoft.Paint_8wekyb3d8bbwe!App",
+        ];
+        if let Some(g) = st.cfg.bar.group_mut(id) {
+            for t in items {
+                g.items.push(GroupItem { target: t.into(), label: String::new() });
+            }
+        }
+    }
+    id
 }
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.

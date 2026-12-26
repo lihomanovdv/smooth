@@ -10,6 +10,7 @@ use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::media::Cmd;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -72,7 +73,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(match i {
+            Island::Group(id) => Menu::Group(id),
+            _ => Menu::Bar,
+        }));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -98,6 +102,10 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Group(id) => st.cfg.bar.group(id).map_or(String::new(), |g| {
+            let name: &str = if g.name.is_empty() { tr("Group") } else { g.name.as_str() };
+            format!("{name}, {}", plural(g.items.len() as u64, "shortcut", "shortcuts", ["skrót", "skróty", "skrótów"]))
+        }),
         _ => String::new(),
     }
 }
@@ -135,6 +143,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Group(id) => {
+            let g = st.cfg.bar.group(id)?;
+            let name = if g.name.is_empty() { tr("Group").to_string() } else { g.name.clone() };
+            Some((name, Act::Toggle(What::Group(id))))
+        }
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -255,6 +268,37 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// A group at rest: its name and how many shortcuts it holds, as one button that opens the folder.
+fn group_pill(f: &mut Flow, st: &State, id: u16) {
+    let c = f.c;
+    let Some(g) = st.cfg.bar.group(id) else { return };
+    f.gap(11.0);
+    f.icon(g::FOLDER, 14.0, c.dim);
+    f.gap(8.0);
+    let name: &str = if g.name.is_empty() { tr("Group") } else { g.name.as_str() };
+    f.text(&fit(f.sh, name, 13.0, 600, 150.0), 13.0, 600, c.text);
+    if !g.items.is_empty() {
+        f.gap(7.0);
+        f.text(&g.items.len().to_string(), 12.0, 400, c.dim);
+    }
+    f.gap(12.0);
+}
+
+/// Text shortened with an ellipsis to fit `max`, so a long name cannot stretch the bar.
+pub fn fit(sh: &Shared, s: &str, size: f32, weight: u16, max: f32) -> String {
+    if sh.measure(s, size, weight, None).0 <= max {
+        return s.into();
+    }
+    let mut out = String::new();
+    for ch in s.chars() {
+        if sh.measure(&format!("{out}{ch}…"), size, weight, None).0 > max {
+            break;
+        }
+        out.push(ch);
+    }
+    format!("{out}…")
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -262,6 +306,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Group(id) => return group_pill(f, st, id),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -594,7 +639,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = w.clamp(60.0, 160.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -608,9 +653,31 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.gap(10.0);
+            f.add(20.0, |ui, r| ui.out.wave = Some((r.center(20.0, 18.0), music_color(st))));
+            f.gap(10.0);
+            // Transport right on the pill, so playing or skipping takes no click into the home panel.
+            // Play/pause is always there; prev and next only when the player offers them.
+            if t.can_prev {
+                f.add(24.0, |ui, r| {
+                    ui.icon_button(r.center(24.0, 24.0), g::PREV, tr("Previous"), Act::Media(Cmd::Prev));
+                });
+                f.gap(3.0);
+            }
+            f.add(30.0, |ui, r| {
+                let q = r.center(30.0, 30.0);
+                ui.p.circle(q.cx(), q.cy(), 15.0, c.text);
+                let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE };
+                ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, q, 13.0, ink);
+                ui.spot(q, if t.playing { tr("Pause") } else { tr("Play") }, 15.0, Act::Media(Cmd::Toggle));
+            });
+            if t.can_next {
+                f.gap(3.0);
+                f.add(24.0, |ui, r| {
+                    ui.icon_button(r.center(24.0, 24.0), g::NEXT, tr("Next"), Act::Media(Cmd::Next));
+                });
+            }
+            f.gap(12.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

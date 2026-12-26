@@ -90,8 +90,7 @@ impl Engine {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Island {
     Status,
     Pill,
@@ -105,6 +104,8 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// A user-made folder of shortcuts, identified by its [`Group::id`].
+    Group(u16),
 }
 
 impl Island {
@@ -114,6 +115,70 @@ impl Island {
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
+    /// The name it is written by in `config.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Island::Status => "status",
+            Island::Pill => "pill",
+            Island::Apps => "apps",
+            Island::Memory => "memory",
+            Island::Cpu => "cpu",
+            Island::Disk => "disk",
+            Island::Network => "network",
+            Island::Ai => "ai",
+            Island::Github => "github",
+            Island::ScreenTime => "screen-time",
+            Island::Wallpaper => "wallpaper",
+            Island::Tray => "tray",
+            Island::Group(_) => "group",
+        }
+    }
+    /// The group this island stands for, if it is one.
+    pub fn group(self) -> Option<u16> {
+        match self {
+            Island::Group(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Island {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Island::Group(id) => s.serialize_str(&format!("group:{id}")),
+            other => s.serialize_str(other.name()),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for Island {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if let Some(id) = s.strip_prefix("group:") {
+            return id.parse().map(Island::Group).map_err(serde::de::Error::custom);
+        }
+        Island::ALL.iter().copied().find(|i| i.name() == s).ok_or_else(|| serde::de::Error::custom(format!("unknown island: {s}")))
+    }
+}
+
+/// A folder of shortcuts that sits on the bar as its own island: compact at rest, it opens into a
+/// container of the shortcuts it holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    /// Stable identity, referred to by `Island::Group(id)` in the bar's order.
+    pub id: u16,
+    pub name: String,
+    pub items: Vec<GroupItem>,
+}
+
+/// One shortcut in a group: an app, a file or folder, or an address.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupItem {
+    /// An app id, a file/folder path, or a URL.
+    pub target: String,
+    /// A name of one's own; empty shows the app's or file's name.
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -192,6 +257,40 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// User-made folders of shortcuts, each shown as its own island. At most [`Bar::GROUPS_MAX`].
+    pub groups: Vec<Group>,
+    /// How long the pointer rests on a group before its folder rises, in milliseconds.
+    pub group_delay_ms: u32,
+}
+
+impl Bar {
+    /// How many shortcut groups the bar can hold.
+    pub const GROUPS_MAX: usize = 9;
+    /// The longest hover delay worth offering.
+    pub const GROUP_DELAY_MAX: u32 = 2000;
+
+    pub fn group(&self, id: u16) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+    pub fn group_mut(&mut self, id: u16) -> Option<&mut Group> {
+        self.groups.iter_mut().find(|g| g.id == id)
+    }
+    /// An id no group is using yet.
+    pub fn next_group_id(&self) -> u16 {
+        (0..).find(|id| !self.groups.iter().any(|g| g.id == *id)).unwrap_or(0)
+    }
+    /// Add a group and give it a place on the bar, just after the pill. Returns its id.
+    pub fn add_group(&mut self, name: String) -> u16 {
+        let id = self.next_group_id();
+        self.groups.push(Group { id, name, items: vec![] });
+        let at = self.order.iter().position(|i| *i == Island::Pill).map_or(self.order.len(), |p| p + 1);
+        self.order.insert(at.min(self.order.len()), Island::Group(id));
+        id
+    }
+    pub fn remove_group(&mut self, id: u16) {
+        self.groups.retain(|g| g.id != id);
+        self.order.retain(|i| *i != Island::Group(id));
+    }
 }
 
 impl Bar {
@@ -340,6 +439,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            groups: vec![],
+            group_delay_ms: 100,
         }
     }
 }
@@ -424,15 +525,32 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        // Groups: unique ids, no more than the limit, no empty shortcuts.
+        let mut ids = std::collections::HashSet::new();
+        self.bar.groups.retain(|g| ids.insert(g.id));
+        self.bar.groups.truncate(Bar::GROUPS_MAX);
+        for g in &mut self.bar.groups {
+            g.items.retain(|i| !i.target.trim().is_empty());
+        }
+        let live: std::collections::HashSet<u16> = self.bar.groups.iter().map(|g| g.id).collect();
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        // An island whose group is gone goes with it.
+        self.bar.order.retain(|i| i.group().is_none_or(|id| live.contains(&id)));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // Every group keeps a place on the bar, just after the pill.
+        let missing: Vec<u16> = live.into_iter().filter(|id| !self.bar.order.contains(&Island::Group(*id))).collect();
+        for id in missing {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len(), |p| p + 1);
+            self.bar.order.insert(at.min(self.bar.order.len()), Island::Group(id));
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.group_delay_ms = self.bar.group_delay_ms.min(Bar::GROUP_DELAY_MAX);
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -522,5 +640,45 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn groups_round_trip_and_keep_their_place() {
+        let mut c = Config::default();
+        let id = c.bar.add_group("Work".into());
+        c.bar.group_mut(id).unwrap().items.push(GroupItem { target: "app:1".into(), label: String::new() });
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        assert!(saved.bar.order.contains(&Island::Group(id)));
+        assert_eq!(saved.bar.group(id).unwrap().name, "Work");
+    }
+    #[test]
+    fn groups_are_capped_and_their_islands_follow() {
+        let mut c = Config::default();
+        for i in 0..12 {
+            c.bar.add_group(format!("G{i}"));
+        }
+        c.repair();
+        assert_eq!(c.bar.groups.len(), Bar::GROUPS_MAX);
+        for g in &c.bar.groups {
+            assert!(c.bar.order.contains(&Island::Group(g.id)));
+        }
+        assert_eq!(c.bar.order.iter().filter(|i| i.group().is_some()).count(), c.bar.groups.len());
+        let id = c.bar.groups[0].id;
+        c.bar.remove_group(id);
+        c.repair();
+        assert!(!c.bar.order.contains(&Island::Group(id)));
+    }
+    #[test]
+    fn a_group_island_without_a_group_is_dropped() {
+        let c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\", \"group:7\"]");
+        assert!(!c.bar.order.iter().any(|i| i.group().is_some()));
+    }
+    #[test]
+    fn the_group_hover_delay_defaults_short_and_is_clamped() {
+        assert_eq!(Config::default().bar.group_delay_ms, 100);
+        assert_eq!(Config::parse("[bar]\ngroup_delay_ms = 99999").bar.group_delay_ms, Bar::GROUP_DELAY_MAX);
+        let mut c = Config::default();
+        c.bar.group_delay_ms = 250;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.group_delay_ms, 250);
     }
 }

@@ -211,4 +211,18 @@ mod tests {
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
     }
+    #[test]
+    fn a_group_island_takes_its_place_and_its_container_grows() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let id = st.cfg.bar.add_group("Work".into());
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(v.iter().any(|(i, r)| *i == Island::Group(id) && r.w > 40.0));
+        let few = crate::views::group::size(&st, ctx, id);
+        for _ in 0..9 {
+            st.cfg.bar.group_mut(id).unwrap().items.push(smooth_core::config::GroupItem { target: "MSEdge".into(), label: String::new() });
+        }
+        let many = crate::views::group::size(&st, ctx, id);
+        assert!(many.1 > few.1 && many.0 > 0.0);
+    }
 }

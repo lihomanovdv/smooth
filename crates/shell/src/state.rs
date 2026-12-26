@@ -36,6 +36,10 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
+    /// The container of shortcuts a group island opens into.
+    Group(u16),
+    /// Choosing a shortcut to add to a group.
+    GroupPick(u16),
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -65,6 +69,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// A shortcut group island.
+    Group(u16),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -76,6 +82,7 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Groups,
     Home,
     Search,
     Alerts,
@@ -86,7 +93,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Groups, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +121,12 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Renaming a group; which one is in `State::rename_group`.
+    GroupName,
+    /// Searching for an app to add to a group.
+    GroupSearch,
+    /// A path or address to add to a group.
+    GroupTarget,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +166,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Make a new shortcut group and start naming it.
+    GroupNew,
+    /// Start renaming a group.
+    GroupRename(u16),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -407,6 +424,8 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    /// The group whose name is being edited, while `field` is `Field::GroupName`.
+    pub rename_group: Option<u16>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -490,6 +509,7 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            rename_group: None,
             results: vec![],
             clips: vec![],
             sort: Sort::All,

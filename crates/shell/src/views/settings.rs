@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Groups => (g::FOLDER, tr("Groups")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -181,6 +182,100 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Group(_) => tr("Group"),
+    }
+}
+
+/// The groups page: make, rename and fill the folders of shortcuts that sit on the bar.
+fn groups(l: &mut List) {
+    let st = l.ui.st;
+    let groups = st.cfg.bar.groups.clone();
+    l.section(tr("Shortcut groups"));
+    l.note(tr("Folders of apps, files and addresses. Each is an island on the bar: hover to peek inside, click to keep it open. Drag the islands to arrange them."));
+    l.pick(
+        tr("Hover delay"),
+        tr("How long to rest on a group before it opens"),
+        picks!(st.cfg.bar.group_delay_ms, bar.group_delay_ms; tr("Instant") => 0, "0.1 s" => 100, "0.25 s" => 250, "0.5 s" => 500, "1 s" => 1000),
+    );
+    if groups.len() < Bar::GROUPS_MAX {
+        l.button(tr("New group"), tr("A folder of shortcuts on the bar"), tr("Add"), Act::GroupNew);
+    } else {
+        l.note(tr("The bar holds up to 9 groups."));
+    }
+    for g in &groups {
+        let id = g.id;
+        let r = l.a.cut_top(56.0).inset(0.0, 3.0);
+        if !l.dry {
+            let c = l.ui.c;
+            l.ui.p.fill(r, ROW_RADIUS, c.card);
+            let mut q = r.inset(ROW_PAD, 0.0);
+            let del = q.cut_right(32.0);
+            l.ui.icon_button(del.center(30.0, 30.0), g::DELETE, tr("Delete group"), Act::Set(Rc::new(move |c| c.bar.remove_group(id))));
+            q.cut_right(4.0);
+            let ren = q.cut_right(32.0);
+            l.ui.icon_button(ren.center(30.0, 30.0), g::EDIT, tr("Rename"), Act::GroupRename(id));
+            q.cut_right(8.0);
+            let add_w = (l.ui.p.measure(tr("Add shortcuts"), 13.0, 600) + 42.0).min(q.w * 0.55);
+            let add = q.cut_right(add_w);
+            l.ui.button(add.center(add_w, 32.0), Some(g::ADD), tr("Add shortcuts"), Kind::Normal, Act::Open(What::GroupPick(id)));
+            q.cut_right(10.0);
+            if st.rename_group == Some(id) && st.field == Some(Field::GroupName) {
+                let w = q.w.min(230.0);
+                l.ui.field(rect(q.x, q.cy() - 17.0, w, 34.0), Field::GroupName, tr("Group name"), None, 13.0);
+            } else {
+                let name: &str = if g.name.is_empty() { tr("Group") } else { g.name.as_str() };
+                l.ui.text(name, rect(q.x, q.y + 8.0, q.w, 20.0), 13.5, 600, c.text);
+                let n = plural(g.items.len() as u64, "shortcut", "shortcuts", ["skrót", "skróty", "skrótów"]);
+                l.ui.text(&n, rect(q.x, q.y + 28.0, q.w, 18.0), 12.0, 400, c.faint);
+            }
+        }
+        for (idx, item) in g.items.iter().enumerate() {
+            let sr = l.a.cut_top(38.0).inset(0.0, 3.0);
+            if !l.dry {
+                let c = l.ui.c;
+                l.ui.p.fill(sr, 10.0, c.well);
+                let mut q = sr.inset(12.0, 0.0);
+                let rm = q.cut_right(28.0);
+                l.ui.icon_button(
+                    rm.center(26.0, 26.0),
+                    g::CLOSE,
+                    tr("Remove"),
+                    Act::Set(Rc::new(move |c| {
+                        if let Some(g) = c.bar.group_mut(id) {
+                            if idx < g.items.len() {
+                                g.items.remove(idx);
+                            }
+                        }
+                    })),
+                );
+                q.cut_right(2.0);
+                for (gl, dir, label) in [(g::DOWN, 1i64, tr("Move down")), (g::UP, -1i64, tr("Move up"))] {
+                    let b = q.cut_right(26.0);
+                    l.ui.icon_button(
+                        b.center(24.0, 24.0),
+                        gl,
+                        label,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(g) = c.bar.group_mut(id) {
+                                let to = idx as i64 + dir;
+                                if idx < g.items.len() && to >= 0 && (to as usize) < g.items.len() {
+                                    g.items.swap(idx, to as usize);
+                                }
+                            }
+                        })),
+                    );
+                }
+                q.cut_right(8.0);
+                l.ui.picture(&super::group::icon(&item.target), q.cut_left(24.0).center(22.0, 22.0));
+                q.cut_left(8.0);
+                let name = super::group::label(st, item);
+                l.ui.text(&name, q, 12.5, 400, c.text);
+            }
+        }
+        l.a.cut_top(10.0);
+    }
+    if groups.is_empty() {
+        l.note(tr("No groups yet. Add one, then put shortcuts in it."));
     }
 }
 
@@ -272,6 +367,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
+        Page::Groups => groups(l),
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);

@@ -74,12 +74,16 @@ fn snap(win: isize) -> Rc<Snap> {
 
 // Numbers for places: the surface, whether it is the scrolled part, and which one in it.
 const GROUP: usize = 0x7ffff;
+/// Built-in islands number from here; user groups follow them, by their id.
+const BAR_BASE: usize = 4;
+const GROUP_BASE: usize = BAR_BASE + Island::ALL.len();
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
-        Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Bar(Island::Group(id)) => GROUP_BASE + id as usize,
+        Slot::Bar(i) => BAR_BASE + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
@@ -94,7 +98,8 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         1 => Slot::Menu,
         2 => Slot::Sheet,
         3 => Slot::Pop,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
+        n if n >= GROUP_BASE => Slot::Bar(Island::Group((n - GROUP_BASE) as u16)),
+        n => Slot::Bar(*Island::ALL.get(n.checked_sub(BAR_BASE)?)?),
     };
     let n = id & 0x3ffff;
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))

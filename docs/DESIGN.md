@@ -271,12 +271,31 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`,
+  `group`, `group-empty`, `group-pick`, `bar-groups`, `settings-groups`, `menu-group`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
+
+## Shortcut groups
+
+A group is a folder of shortcuts that sits on the bar as its own island. `core/config.rs` keeps them in `bar.groups`
+(`Group { id, name, items }`, each item a target: an app id, a file or folder path, or an address), and the bar's order
+refers to one by `Island::Group(id)`. So a group flows through the same layout, carriers and surfaces as every other
+island; it is not a special case bolted on the side. At most nine groups; `repair()` drops an island whose group is gone
+and gives every group a place just after the pill.
+
+At rest the island is compact: a folder mark, its name and how many shortcuts it holds. It is one button. Resting the
+pointer on it raises the folder (`What::Group(id)`, a grid of the shortcuts, drawn in `shell/views/group.rs`); the same
+hover machinery that shows an app's windows keeps it open while the pointer is on it or in it, and lets it go a moment
+after the pointer leaves. A click opens it to stay, so all the shortcuts can be seen at once; another click puts it away.
+A shortcut that is a known app is opened or switched to like an app on the bar, anything else is opened directly.
+
+They are made and filled under *Settings → Groups*: name, delete, and a picker (`What::GroupPick`) that searches the
+installed apps or takes a pasted path or address. Right-clicking the island offers the same. Names and the order of the
+shortcuts are kept in `config.toml`; the icons come from the targets themselves, so nothing is copied or cached by hand.
 
 ## Left out on purpose
 

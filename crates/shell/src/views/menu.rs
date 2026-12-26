@@ -100,6 +100,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Group(id) => {
+            let id = *id;
+            vec![
+                i(g::FOLDER, tr("Open"), Act::Toggle(What::Group(id))),
+                i(g::ADD, tr("Add shortcuts"), Act::Open(What::GroupPick(id))),
+                i(g::EDIT, tr("Rename"), Act::GroupRename(id)),
+                None,
+                bad(g::DELETE, tr("Delete group"), Act::Set(std::rc::Rc::new(move |c| c.bar.remove_group(id)))),
+            ]
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

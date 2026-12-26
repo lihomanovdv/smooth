@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::GroupItem;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -79,6 +80,23 @@ impl App {
                     v.push(id);
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
+            }
+            Act::GroupNew => {
+                if self.st.cfg.bar.groups.len() < smooth_core::config::Bar::GROUPS_MAX {
+                    let name = format!("{} {}", tr("Group"), self.st.cfg.bar.groups.len() + 1);
+                    let id = self.st.cfg.bar.next_group_id();
+                    self.set(|c| {
+                        c.bar.add_group(name);
+                    });
+                    self.start_rename(id);
+                }
+            }
+            Act::GroupRename(id) => {
+                // The name is edited on the groups page; from the bar menu, go there first.
+                if !matches!(self.panel(), Some(What::Settings(Page::Groups))) {
+                    self.open(What::Settings(Page::Groups), Some(at.monitor), None);
+                }
+                self.start_rename(id);
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -453,6 +471,16 @@ impl App {
             apps::launch(&id, admin);
         });
     }
+    /// Open the name of a group for editing.
+    fn start_rename(&mut self, id: u16) {
+        // Commit whatever was being written first, so switching groups does not lose a name.
+        self.set_field(None);
+        self.st.rename_group = Some(id);
+        let name = self.st.cfg.bar.group(id).map(|g| g.name.clone()).unwrap_or_default();
+        self.st.drafts.insert(Field::GroupName, TextBox::new(&name));
+        self.set_field(Some(Field::GroupName));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
     fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
@@ -583,6 +611,27 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::GroupName => {
+                self.commit_field();
+                self.set_field(None);
+            }
+            Field::GroupSearch => {}
+            Field::GroupTarget => {
+                let target = text.trim_matches('"').to_string();
+                if target.is_empty() {
+                    return;
+                }
+                if let Some(What::GroupPick(id)) = self.panel().cloned() {
+                    self.set(|c| {
+                        if let Some(g) = c.bar.group_mut(id) {
+                            if !g.items.iter().any(|i| i.target == target) {
+                                g.items.push(GroupItem { target: target.clone(), label: String::new() });
+                            }
+                        }
+                    });
+                    clear(self);
+                }
+            }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }
@@ -597,6 +646,15 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::GroupName => {
+                if let Some(id) = self.st.rename_group.take() {
+                    self.set(|c| {
+                        if let Some(g) = c.bar.group_mut(id) {
+                            g.name = t;
+                        }
+                    });
+                }
             }
             _ => {}
         }

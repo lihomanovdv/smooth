@@ -1474,6 +1474,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Group(id) | What::GroupPick(id) => Island::Group(*id),
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -1569,6 +1570,12 @@ impl App {
             What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
+            }
+            What::GroupPick(_) => {
+                self.st.drafts.insert(Field::GroupSearch, TextBox::default());
+                self.st.drafts.insert(Field::GroupTarget, TextBox::default());
+                self.set_field(Some(Field::GroupSearch));
+                self.refresh_apps();
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
@@ -1988,6 +1995,14 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        // A folder whose group was just deleted has nothing left to show.
+        let gone = self.shown.panel.as_ref().is_some_and(|p| match &p.what {
+            What::Group(id) | What::GroupPick(id) => self.st.cfg.bar.group(*id).is_none(),
+            _ => false,
+        });
+        if gone {
+            self.shown.panel = None;
         }
         self.dirty = topic::ALL;
     }
