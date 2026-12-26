@@ -133,10 +133,15 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && (self.shown.panel.is_none() || self.soft) => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
+                        // A folder or preview raised by hovering gives way to the drag, so every
+                        // island can be moved, even one whose container is open under the pointer.
+                        if self.soft {
+                            self.close(false);
+                        }
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
